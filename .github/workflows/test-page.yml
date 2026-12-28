@@ -1,0 +1,35 @@
+name: Publish test page
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    env:
+      PROJECT_ID: ${{ secrets.VITE_FIREBASE_PROJECT_ID }}
+      SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Check settings
+        run: |
+          [ -n "$PROJECT_ID" ] || { echo "::error::Secret VITE_FIREBASE_PROJECT_ID is missing"; exit 1; }
+          [ -n "$SERVICE_ACCOUNT" ] || { echo "::error::Secret FIREBASE_SERVICE_ACCOUNT is missing"; exit 1; }
+
+      - name: Create the test page
+        run: |
+          mkdir public
+          echo '<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>REVISTIQ</title><h1>REVISTIQ hosting works</h1><p>This is a test page. The app is not published yet.</p>' > public/index.html
+          echo '{"hosting":{"public":"public"}}' > firebase.json
+
+      - name: Publish
+        run: |
+          printf '%s' "$SERVICE_ACCOUNT" > "$RUNNER_TEMP/key.json"
+          export GOOGLE_APPLICATION_CREDENTIALS="$RUNNER_TEMP/key.json"
+          npx --yes firebase-tools@15 deploy --only hosting --project "$PROJECT_ID" --non-interactive
