@@ -32,13 +32,18 @@ jobs:
       - name: Run tests
         run: npm test
 
-      - name: Check whether there is an app to publish
+      - name: Choose what to publish
         id: app
         run: |
           if [ -f firebase.json ] && npm pkg get scripts.build | grep -qv '{}'; then
             echo "ready=true" >> "$GITHUB_OUTPUT"
+            echo "targets=hosting,firestore:rules,firestore:indexes" >> "$GITHUB_OUTPUT"
           else
-            echo "::notice::No website in this zip yet, so nothing was published."
+            mkdir -p public
+            echo '<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>REVISTIQ</title><h1>REVISTIQ hosting works</h1><p>This is a test page. The app is not published yet.</p>' > public/index.html
+            echo '{"hosting":{"public":"public"}}' > firebase.json
+            echo "targets=hosting" >> "$GITHUB_OUTPUT"
+            echo "::notice::No app in this zip yet, so a test page will be published."
           fi
 
       - name: Build the website
@@ -54,13 +59,15 @@ jobs:
         run: npm run build
 
       - name: Publish to Firebase
-        if: steps.app.outputs.ready == 'true'
         env:
           PROJECT_ID: ${{ secrets.VITE_FIREBASE_PROJECT_ID }}
           SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+          TARGETS: ${{ steps.app.outputs.targets }}
         run: |
+          [ -n "$PROJECT_ID" ] || { echo "::error::Secret VITE_FIREBASE_PROJECT_ID is missing"; exit 1; }
+          [ -n "$SERVICE_ACCOUNT" ] || { echo "::error::Secret FIREBASE_SERVICE_ACCOUNT is missing"; exit 1; }
           printf '%s' "$SERVICE_ACCOUNT" > "$RUNNER_TEMP/key.json"
           export GOOGLE_APPLICATION_CREDENTIALS="$RUNNER_TEMP/key.json"
           npx --yes firebase-tools@15 deploy \
-            --only hosting,firestore:rules,firestore:indexes \
+            --only "$TARGETS" \
             --project "$PROJECT_ID" --non-interactive
