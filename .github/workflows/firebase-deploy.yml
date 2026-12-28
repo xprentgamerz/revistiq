@@ -11,14 +11,6 @@ permissions:
 jobs:
   deploy:
     runs-on: ubuntu-latest
-    env:
-      VITE_FIREBASE_API_KEY: ${{ vars.VITE_FIREBASE_API_KEY }}
-      VITE_FIREBASE_AUTH_DOMAIN: ${{ vars.VITE_FIREBASE_AUTH_DOMAIN }}
-      VITE_FIREBASE_PROJECT_ID: ${{ vars.VITE_FIREBASE_PROJECT_ID }}
-      VITE_FIREBASE_APP_ID: ${{ vars.VITE_FIREBASE_APP_ID }}
-      VITE_FIREBASE_MESSAGING_SENDER_ID: ${{ vars.VITE_FIREBASE_MESSAGING_SENDER_ID }}
-      VITE_RECAPTCHA_ENTERPRISE_SITE_KEY: ${{ vars.VITE_RECAPTCHA_ENTERPRISE_SITE_KEY }}
-      VITE_GEMINI_MODEL: ${{ vars.VITE_GEMINI_MODEL }}
     defaults:
       run:
         working-directory: work/revistiq
@@ -29,52 +21,46 @@ jobs:
         with:
           node-version: 22
 
-      - name: Unzip the project & Align directory
+      - name: Unzip the project
         working-directory: .
-        run: |
-          mkdir -p work/revistiq
-          unzip -q revistiq-core.zip -d temp_unzip
-          TARGET_DIR=$(find temp_unzip -name "package.json" -exec dirname {} \;)
-          if [ -n "$TARGET_DIR" ]; then
-            echo "Moving project files from $TARGET_DIR to work/revistiq"
-            cp -r "$TARGET_DIR"/* work/revistiq/ 2>/dev/null || true
-            cp -r "$TARGET_DIR"/.* work/revistiq/ 2>/dev/null || true
-          fi
-          rm -rf temp_unzip
+        run: unzip -q revistiq-core.zip -d work
 
       - name: Install packages
         run: |
           if [ -f package-lock.json ]; then npm ci; else npm install; fi
 
-      - name: Run tests (if present)
-        run: npm test --if-present || true
-
-      - name: Auto-generate firebase.json if missing
-        run: |
-          if [ ! -f firebase.json ]; then
-            echo '{"hosting":{"public":"dist","ignore":["firebase.json","**/.*","**/node_modules/**"],"rewrites":[{"source":"**","destination":"/index.html"}]}}' > firebase.json
-          fi
+      - name: Run tests
+        run: npm test
 
       - name: Check whether there is an app to publish
         id: app
         run: |
-          if npm pkg get scripts.build | grep -qv '{}'; then
+          if [ -f firebase.json ] && npm pkg get scripts.build | grep -qv '{}'; then
             echo "ready=true" >> "$GITHUB_OUTPUT"
           else
-            echo "::notice::No build script found, nothing was published."
+            echo "::notice::No website in this zip yet, so nothing was published."
           fi
 
       - name: Build the website
         if: steps.app.outputs.ready == 'true'
+        env:
+          VITE_FIREBASE_API_KEY: ${{ secrets.VITE_FIREBASE_API_KEY }}
+          VITE_FIREBASE_AUTH_DOMAIN: ${{ secrets.VITE_FIREBASE_AUTH_DOMAIN }}
+          VITE_FIREBASE_PROJECT_ID: ${{ secrets.VITE_FIREBASE_PROJECT_ID }}
+          VITE_FIREBASE_APP_ID: ${{ secrets.VITE_FIREBASE_APP_ID }}
+          VITE_FIREBASE_MESSAGING_SENDER_ID: ${{ secrets.VITE_FIREBASE_MESSAGING_SENDER_ID }}
+          VITE_RECAPTCHA_ENTERPRISE_SITE_KEY: ${{ secrets.VITE_RECAPTCHA_ENTERPRISE_SITE_KEY }}
+          VITE_GEMINI_MODEL: ${{ secrets.VITE_GEMINI_MODEL }}
         run: npm run build
 
       - name: Publish to Firebase
         if: steps.app.outputs.ready == 'true'
         env:
+          PROJECT_ID: ${{ secrets.VITE_FIREBASE_PROJECT_ID }}
           SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
         run: |
           printf '%s' "$SERVICE_ACCOUNT" > "$RUNNER_TEMP/key.json"
           export GOOGLE_APPLICATION_CREDENTIALS="$RUNNER_TEMP/key.json"
           npx --yes firebase-tools@15 deploy \
             --only hosting,firestore:rules,firestore:indexes \
-            --project "$VITE_FIREBASE_PROJECT_ID" --non-interactive
+            --project "$PROJECT_ID" --non-interactive
