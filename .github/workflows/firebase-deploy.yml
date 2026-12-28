@@ -1,39 +1,65 @@
-name: Live Deploy
+name: Test and deploy REVISTIQ
+
 on:
   push:
-    branches:
-      - main
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
 jobs:
-  build_and_deploy:
+  deploy:
     runs-on: ubuntu-latest
+    env:
+      VITE_FIREBASE_API_KEY: ${{ vars.VITE_FIREBASE_API_KEY }}
+      VITE_FIREBASE_AUTH_DOMAIN: ${{ vars.VITE_FIREBASE_AUTH_DOMAIN }}
+      VITE_FIREBASE_PROJECT_ID: ${{ vars.VITE_FIREBASE_PROJECT_ID }}
+      VITE_FIREBASE_APP_ID: ${{ vars.VITE_FIREBASE_APP_ID }}
+      VITE_FIREBASE_MESSAGING_SENDER_ID: ${{ vars.VITE_FIREBASE_MESSAGING_SENDER_ID }}
+      VITE_RECAPTCHA_ENTERPRISE_SITE_KEY: ${{ vars.VITE_RECAPTCHA_ENTERPRISE_SITE_KEY }}
+      VITE_GEMINI_MODEL: ${{ vars.VITE_GEMINI_MODEL }}
+    defaults:
+      run:
+        working-directory: work/revistiq
     steps:
       - uses: actions/checkout@v4
-      
-      - name: Extract ZIP and Autodetect Folder
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Unzip the project
+        working-directory: .
+        run: unzip -q revistiq-core.zip -d work
+
+      - name: Install packages
         run: |
-          # 1. Extract your ZIP file
-          unzip -o project.zip
-          
-          # 2. Find any folder containing package.json (no matter what it is named)
-          TARGET_DIR=$(find . -mindepth 2 -name "package.json" -exec dirname {} \;)
-          
-          # 3. Move all contents up to the root so npm can find it
-          if [ -n "$TARGET_DIR" ]; then
-            echo "Found package.json in nested folder: $TARGET_DIR. Moving contents to root."
-            cp -r "$TARGET_DIR"/* . 2>/dev/null || true
-            cp -r "$TARGET_DIR"/.* . 2>/dev/null || true
-            rm -rf "$TARGET_DIR"
+          if [ -f package-lock.json ]; then npm ci; else npm install; fi
+
+      - name: Run tests
+        run: npm test
+
+      - name: Check whether there is an app to publish
+        id: app
+        run: |
+          if [ -f firebase.json ] && npm pkg get scripts.build | grep -qv '{}'; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
           else
-            echo "package.json is already at the root level."
+            echo "::notice::Tests passed. No website in this zip yet, so nothing was published."
           fi
 
-      - name: Install and Build
-        run: npm install && npm run build
-      
-      - name: Deploy to Firebase Hosting
-        uses: FirebaseExtended/action-hosting-deploy@v0
-        with:
-          repoToken: ${{ secrets.GITHUB_TOKEN }}
-          firebaseServiceAccount: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
-          projectId: revistiq
-          channelId: live
+      - name: Build the website
+        if: steps.app.outputs.ready == 'true'
+        run: npm run build
+
+      - name: Publish to Firebase
+        if: steps.app.outputs.ready == 'true'
+        env:
+          SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+        run: |
+          printf '%s' "$SERVICE_ACCOUNT" > "$RUNNER_TEMP/key.json"
+          export GOOGLE_APPLICATION_CREDENTIALS="$RUNNER_TEMP/key.json"
+          npx --yes firebase-tools@15 deploy \
+            --only hosting,firestore:rules,firestore:indexes \
+            --project "$VITE_FIREBASE_PROJECT_ID" --non-interactive
