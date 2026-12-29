@@ -11,6 +11,15 @@ permissions:
 jobs:
   deploy:
     runs-on: ubuntu-latest
+    # Restored variables to the correct GitHub "vars" scope so Vite can read them during build!
+    env:
+      VITE_FIREBASE_API_KEY: ${{ vars.VITE_FIREBASE_API_KEY }}
+      VITE_FIREBASE_AUTH_DOMAIN: ${{ vars.VITE_FIREBASE_AUTH_DOMAIN }}
+      VITE_FIREBASE_PROJECT_ID: ${{ vars.VITE_FIREBASE_PROJECT_ID }}
+      VITE_FIREBASE_APP_ID: ${{ vars.VITE_FIREBASE_APP_ID }}
+      VITE_FIREBASE_MESSAGING_SENDER_ID: ${{ vars.VITE_FIREBASE_MESSAGING_SENDER_ID }}
+      VITE_RECAPTCHA_ENTERPRISE_SITE_KEY: ${{ vars.VITE_RECAPTCHA_ENTERPRISE_SITE_KEY }}
+      VITE_GEMINI_MODEL: ${{ vars.VITE_GEMINI_MODEL }}
     defaults:
       run:
         working-directory: work/revistiq
@@ -46,7 +55,6 @@ jobs:
         run: |
           if [ -f firebase.json ] && npm pkg get scripts.build | grep -qv '{}'; then
             echo "ready=true" >> "$GITHUB_OUTPUT"
-            # Changed targets to hosting only to bypass 403 Firestore rules deployment errors
             echo "targets=hosting" >> "$GITHUB_OUTPUT"
           else
             mkdir -p public
@@ -58,19 +66,11 @@ jobs:
 
       - name: Build the website
         if: steps.app.outputs.ready == 'true'
-        env:
-          VITE_FIREBASE_API_KEY: ${{ secrets.VITE_FIREBASE_API_KEY }}
-          VITE_FIREBASE_AUTH_DOMAIN: ${{ secrets.VITE_FIREBASE_AUTH_DOMAIN }}
-          VITE_FIREBASE_PROJECT_ID: ${{ secrets.VITE_FIREBASE_PROJECT_ID }}
-          VITE_FIREBASE_APP_ID: ${{ secrets.VITE_FIREBASE_APP_ID }}
-          VITE_FIREBASE_MESSAGING_SENDER_ID: ${{ secrets.VITE_FIREBASE_MESSAGING_SENDER_ID }}
-          VITE_RECAPTCHA_ENTERPRISE_SITE_KEY: ${{ secrets.VITE_RECAPTCHA_ENTERPRISE_SITE_KEY }}
-          VITE_GEMINI_MODEL: ${{ secrets.VITE_GEMINI_MODEL }}
         run: npm run build
 
       - name: Publish to Firebase
         env:
-          PROJECT_ID: ${{ secrets.VITE_FIREBASE_PROJECT_ID }}
+          PROJECT_ID: ${{ vars.VITE_FIREBASE_PROJECT_ID }}
           SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
           TARGETS: ${{ steps.app.outputs.targets }}
         run: |
